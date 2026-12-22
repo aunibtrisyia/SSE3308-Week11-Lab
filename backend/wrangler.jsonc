@@ -1,0 +1,13 @@
+
+{
+  "name": "student-api",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-22",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "student-db",
+      "database_id": "74238e4e-2158-4a9f-a386-be6ab1c34572"
+    }
+  ]
+}
