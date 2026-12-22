@@ -2,6 +2,28 @@
 import { useEffect, useMemo, useState } from "react";
 import "./App.css";
 
+const API_URL = "https://student-api.aunibtrisyia.workers.dev";
+
+const readJsonResponse = async (response) => {
+  const responseText = await response.text();
+
+  if (!responseText) {
+    return {};
+  }
+
+  try {
+    return JSON.parse(responseText);
+  } catch {
+    const preview = responseText.trim().slice(0, 120);
+
+    throw new Error(
+      `The API returned a non-JSON response (HTTP ${response.status}). ` +
+      `Expected JSON but received: ${preview}. ` +
+      "Check the Cloudflare Worker endpoint and its deployment."
+    );
+  }
+};
+
 function App() {
   const [students, setStudents] = useState([]);
   const [name, setName] = useState("");
@@ -15,18 +37,31 @@ function App() {
   const [notice, setNotice] = useState("");
   const [activePage, setActivePage] = useState("overview");
 
+  // GET: Load students from Cloudflare D1
   const loadStudents = async () => {
     try {
       setLoading(true);
-      const response = await fetch("/api/students");
 
-      if (!response.ok) throw new Error("Could not load student records.");
+      const response = await fetch(`${API_URL}/api/students`);
 
-      const data = await response.json();
+      const data = await readJsonResponse(response);
+
+      if (!response.ok) {
+        throw new Error(data.error || "Could not load student records.");
+      }
+
+      if (!Array.isArray(data)) {
+        throw new Error("Unexpected response from the student API.");
+      }
+
       setStudents(data);
       setError("");
     } catch (err) {
-      setError(err.message);
+      setError(
+        err.message === "Failed to fetch"
+          ? "Unable to connect to the student database. Please check your connection."
+          : err.message
+      );
     } finally {
       setLoading(false);
     }
@@ -38,9 +73,9 @@ function App() {
 
   const totalCourses = useMemo(() => {
     return new Set(
-      students.map((student) =>
-        student.course?.trim().toLowerCase()
-      ).filter(Boolean)
+      students
+        .map((student) => student.course?.trim().toLowerCase())
+        .filter(Boolean)
     ).size;
   }, [students]);
 
@@ -48,8 +83,9 @@ function App() {
     const term = search.toLowerCase().trim();
 
     return students.filter((student) =>
-      [student.name, student.email, student.course]
-        .some((value) => value?.toLowerCase().includes(term))
+      [student.name, student.email, student.course].some((value) =>
+        value?.toLowerCase().includes(term)
+      )
     );
   }, [students, search]);
 
@@ -60,6 +96,7 @@ function App() {
     setEditId(null);
   };
 
+  // POST: Add student / PUT: Update student
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError("");
@@ -74,8 +111,8 @@ function App() {
       setSaving(true);
 
       const url = editId
-        ? `/api/students?id=${editId}`
-        : "/api/students";
+        ? `${API_URL}/api/students?id=${editId}`
+        : `${API_URL}/api/students`;
 
       const response = await fetch(url, {
         method: editId ? "PUT" : "POST",
@@ -89,22 +126,28 @@ function App() {
         }),
       });
 
-      const result = await response.json();
+      const result = await readJsonResponse(response);
 
       if (!response.ok) {
         throw new Error(result.error || "Unable to save student.");
       }
 
+      const wasEditing = editId !== null;
+
       resetForm();
       await loadStudents();
 
       setNotice(
-        editId
+        wasEditing
           ? "Student information updated successfully."
           : "New student registered successfully."
       );
     } catch (err) {
-      setError(err.message);
+      setError(
+        err.message === "Failed to fetch"
+          ? "Unable to connect to the student database."
+          : err.message
+      );
     } finally {
       setSaving(false);
     }
@@ -125,6 +168,7 @@ function App() {
     });
   };
 
+  // DELETE: Remove student
   const handleDelete = async (id) => {
     if (!window.confirm("Are you sure you want to delete this student?")) {
       return;
@@ -134,22 +178,28 @@ function App() {
     setNotice("");
 
     try {
-      const response = await fetch(`/api/students?id=${id}`, {
+      const response = await fetch(`${API_URL}/api/students?id=${id}`, {
         method: "DELETE",
       });
 
-      const result = await response.json();
+      const result = await readJsonResponse(response);
 
       if (!response.ok) {
         throw new Error(result.error || "Unable to delete student.");
       }
 
-      if (editId === id) resetForm();
+      if (editId === id) {
+        resetForm();
+      }
 
       await loadStudents();
       setNotice("Student record deleted successfully.");
     } catch (err) {
-      setError(err.message);
+      setError(
+        err.message === "Failed to fetch"
+          ? "Unable to connect to the student database."
+          : err.message
+      );
     }
   };
 
@@ -286,7 +336,9 @@ function App() {
                 <span>DATABASE STATUS</span>
                 <span className="stat-symbol">03</span>
               </div>
-              <strong className="connected-text">Connected</strong>
+              <strong className="connected-text">
+                {loading ? "Checking..." : error ? "Offline" : "Connected"}
+              </strong>
               <p>Student records are accessible</p>
             </div>
           </div>
@@ -347,8 +399,17 @@ function App() {
               </div>
             </div>
 
-            {error && <div className="message error-message">{error}</div>}
-            {notice && <div className="message success-message">{notice}</div>}
+            {error && (
+              <div className="message error-message" role="alert">
+                {error}
+              </div>
+            )}
+
+            {notice && (
+              <div className="message success-message" role="status">
+                {notice}
+              </div>
+            )}
 
             <div className="form-footer">
               <p>All fields are required.</p>
